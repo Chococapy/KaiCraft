@@ -1,0 +1,13 @@
+{
+  "name": "KaiCraft",
+  "description": "Explora y construye mundos de bloques sin conexión.",
+  "version": "1.1.1",
+  "type": "web",
+  "launch_path": "/index.html",
+  "default_locale": "es",
+  "fullscreen": true,
+  "icons": {
+    "56": "/icon56.png",
+    "112": "/icon112.png"
+  }
+}

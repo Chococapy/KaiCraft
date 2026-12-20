@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#2d5a27">
+<title>KaiCraft 2.5</title>
+<!--
+  KaiCraft 2.5 - Clon ultraligero de Minecraft para KaiOS 2.5 (Gecko 48)
+  ======================================================================
+  Optimizaciones clave para KaiOS 2.5 (512MB-1GB RAM, 2-4GB almacenamiento):
+  1. Cero librerias externas (todo en un solo archivo, apto offline).
+  2. Motor 3D propio en WebGL 1.0 con JavaScript ES5 compatible con Gecko 48.
+  3. Mundo de 128x32x128 almacenado en Uint8Array = exactamente 0.5 MB de RAM.
+  4. Division en chunks de 16x32x16 con face culling, AO por vertice y descarga
+     automatica de buffers GPU fuera de la distancia de renderizado.
+  5. Atlas procedural de texturas de 8x8 px (64x32 px totales = 8 KB en GPU).
+  6. Antorchas 3D con iluminacion calida por vertice y cristal translucido.
+  7. Agua estatica y ligera con salida fluida hacia las orillas.
+  8. Mano 3D en primera persona, agacharse con proteccion de bordes y muneco de papel.
+  9. Controles adaptados a KaiOS T9, KaiOS QWERTY (320x240), PC y tactil.
+ 10. Soporte de idioma Espanol (por defecto) / Ingles + grafico pixel art Phoney_2.png.
+-->
+<style>
+  /* Estilos ligeros compatibles con Gecko 48 */
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -moz-user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1a241b;
+    color: #f4f6f0;
+    font-family: "Courier New", Courier, monospace, sans-serif;
+    touch-action: none;
+  }
+
+  #gameCanvas, #cpuView {
+    display: block;
+    width: 100%;
+    height: 100%;
+    position: fixed;
+    top: 0;
+    left: 0;
+    background: #7ec0ee;
+    cursor: crosshair;
+  }
+
+  /* Capa de tinte cuando la camara esta sumergida en agua */
+  #waterOverlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(20, 92, 168, 0.36);
+    pointer-events: none;
+    display: none;
+    z-index: 4;
+  }
+
+  /* Destello suave cuando falta oxigeno */
+  #damageFlash {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(210, 38, 38, 0.32);
+    pointer-events: none;
+    display: none;
+    z-index: 5;
+  }
+
+  /* Mira central pixelada */
+  #crosshair {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    margin-top: -7px;
+    pointer-events: none;
+    z-index: 6;
+    display: none;
+  }
+  #crosshair .ch-h, #crosshair .ch-v {
+    position: absolute;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  }
+  #crosshair .ch-h {
+    top: 6px;
+    left: 0;
+    width: 14px;
+    height: 2px;
+  }
+  #crosshair .ch-v {
+    top: 0;
+    left: 6px;
+    width: 2px;
+    height: 14px;
+  }
+
+  /* HUD superior compacto con muneco de papel a la izquierda */
+  #topHud {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 4px 6px;
+    display: none;
+    z-index: 8;
+    pointer-events: none;
+    font-size: 11px;
+    line-height: 1.25;
+    text-shadow: 1px 1px 0 #000;
+  }
+
+  .hud-top-flex {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-align-items: flex-start;
+    align-items: flex-start;
+  }
+
+  #paperDollWrap {
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
+    margin-right: 5px;
+    padding: 2px;
+    background: rgba(15, 20, 18, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 5px;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  }
+
+  #paperDollCanvas {
+    display: block;
+    width: 44px;
+    height: 55px;
+  }
+
+  .hud-stats {
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .hud-row {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-justify-content: space-between;
+    justify-content: space-between;
+    -webkit-align-items: center;
+    align-items: center;
+    -webkit-flex-wrap: wrap;
+    flex-wrap: wrap;
+  }
+
+  .hud-pill {
+    display: inline-block;
+    background: rgba(15, 20, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    border-radius: 4px;
+    padding: 2px 5px;
+    margin: 0 3px 2px 0;
+    color: #eef5ec;
+    white-space: nowrap;
+  }
+
+  .hud-pill.crouch-pill {
+    display: none;
+    background: rgba(74, 58, 12, 0.78);
+    border-color: rgba(255, 224, 102, 0.65);
+    color: #ffe066;
+    font-weight: bold;
+  }
+
+  #oxygenBarWrap {
+    margin-top: 3px;
+    display: none;
+    text-align: center;
+  }
+  #oxygenBar {
+    display: inline-block;
+    background: rgba(10, 28, 48, 0.72);
+    border: 1px solid rgba(130, 205, 255, 0.55);
+    border-radius: 4px;
+    padding: 2px 5px;
+  }
+  .bubble {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 0 1px;
+    border-radius: 50%;
+    background: #5ad0ff;
+    border: 1px solid #d4f4ff;
+  }
+  .bubble.empty {
+    background: rgba(30, 60, 85, 0.5);
+    border-color: rgba(150, 200, 230, 0.3);
+  }
+
+  /* Notificaciones tipo toast (sin alert/confirm) */
+  #toast {
+    position: fixed;
+    top: 44px;
+    left: 50%;
+    transform: translateX(-50%);
+    -webkit-transform: translateX(-50%);
+    background: rgba(18, 22, 18, 0.88);
+    border: 1px solid #7fc251;
+    color: #ffffff;
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    z-index: 30;
+    pointer-events: none;
+    display: none;
+    max-width: 90%;
+    text-align: center;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Barra inferior: selector de bloques (hotbar) + softkeys estilo KaiOS */
+  #bottomHud {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    display: none;
+  }
+
+  #selectedLabel {
+    text-align: center;
+    font-size: 11px;
+    font-weight: bold;
+    color: #fff;
+    text-shadow: 1px 1px 0 #000;
+    margin-bottom: 2px;
+    pointer-events: none;
+  }
+
+  #hotbarWrap {
+    text-align: center;
+    padding: 0 3px 3px 3px;
+  }
+
+  #hotbar {
+    display: inline-block;
+    background: rgba(20, 24, 22, 0.72);
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-radius: 6px;
+    padding: 2px;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .slot {
+    display: inline-block;
+    position: relative;
+    width: 24px;
+    height: 24px;
+    margin: 0 1px;
+    padding: 2px;
+    border: 2px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.35);
+    vertical-align: middle;
+    cursor: pointer;
+  }
+
+  .slot.active {
+    border-color: #ffe066;
+    background: rgba(255, 224, 102, 0.25);
+    box-shadow: 0 0 6px rgba(255, 224, 102, 0.6);
+  }
+
+  .slot canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .slot-num {
+    position: absolute;
+    bottom: -1px;
+    right: 1px;
+    font-size: 8px;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+  }
+
+  /* Barra de softkeys estilo KaiOS 2.5 */
+  #softkeyBar {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-justify-content: space-between;
+    justify-content: space-between;
+    -webkit-align-items: center;
+    align-items: center;
+    background: rgba(16, 18, 20, 0.88);
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+    height: 26px;
+    padding: 0 4px;
+  }
+
+  .soft-btn {
+    background: transparent;
+    border: 0;
+    color: #f2f5f0;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: bold;
+    padding: 4px 8px;
+    cursor: pointer;
+    border-radius: 4px;
+    text-shadow: 1px 1px 0 #000;
+  }
+  .soft-btn:active {
+    background: rgba(114, 194, 69, 0.35);
+  }
+  .soft-btn.center-btn {
+    color: #ffe066;
+    letter-spacing: 0.4px;
+  }
+
+  /* Controles tactiles opcionales / automaticos en pantallas tactiles */
+  #touchControls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 66px;
+    z-index: 9;
+    pointer-events: none;
+    display: none;
+    padding: 0 8px;
+  }
+
+  .touch-cluster-left {
+    float: left;
+    pointer-events: auto;
+  }
+  .touch-cluster-right {
+    float: right;
+    pointer-events: auto;
+    text-align: right;
+  }
+
+  .dpad-row {
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .t-btn {
+    display: inline-block;
+    width: 36px;
+    height: 36px;
+    line-height: 34px;
+    margin: 2px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: bold;
+    color: #fff;
+    background: rgba(20, 26, 22, 0.56);
+    border: 2px solid rgba(255, 255, 255, 0.32);
+    border-radius: 8px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    vertical-align: middle;
+  }
+  .t-btn.wide {
+    width: 56px;
+    font-size: 10px;
+    height: 32px;
+    line-height: 28px;
+  }
+  .t-btn.accent-break {
+    border-color: rgba(255, 130, 110, 0.72);
+    background: rgba(95, 32, 26, 0.62);
+  }
+  .t-btn.accent-place {
+    border-color: rgba(130, 220, 120, 0.72);
+    background: rgba(34, 82, 34, 0.62);
+  }
+  .t-btn.accent-swim {
+    border-color: rgba(110, 200, 255, 0.72);
+    background: rgba(24, 64, 98, 0.62);
+  }
+  .t-btn.accent-crouch {
+    border-color: rgba(255, 212, 92, 0.7);
+    background: rgba(82, 64, 20, 0.62);
+  }
+  .t-btn:active, .t-btn.pressed {
+    background: rgba(255, 224, 102, 0.55);
+    color: #111;
+    border-color: #ffe066;
+  }
+
+  /* Pantallas superpuestas (Inicio, Menu, Ayuda, Error WebGL) */
+  .overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(10, 18, 12, 0.62);
+    z-index: 20;
+    display: none;
+    overflow-y: auto;
+    padding: 12px 8px;
+    text-align: center;
+  }
+
+  .overlay-inner {
+    display: inline-block;
+    width: 100%;
+    max-width: 340px;
+    margin-top: 4px;
+    background: rgba(24, 30, 24, 0.93);
+    border: 3px solid #598f38;
+    border-radius: 10px;
+    padding: 12px 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    text-align: center;
+  }
+
+  .game-title {
+    margin: 0;
+    font-size: 26px;
+    font-weight: bold;
+    color: #7ee053;
+    letter-spacing: 1px;
+    text-shadow: 0 3px 0 #234717, 2px 4px 8px rgba(0, 0, 0, 0.65);
+  }
+
+  .game-sub {
+    margin: 3px 0 8px 0;
+    font-size: 11px;
+    color: #c8d8c2;
+  }
+
+  .badge-row {
+    margin-bottom: 10px;
+  }
+  .badge {
+    display: inline-block;
+    font-size: 10px;
+    color: #e8f2dc;
+    background: #2f422b;
+    border: 1px solid #5d8049;
+    border-radius: 4px;
+    padding: 2px 5px;
+    margin: 2px;
+  }
+
+  .menu-btn {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    margin: 5px 0;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: bold;
+    color: #f6faf2;
+    background: -webkit-linear-gradient(top, #5f9e3a 0%, #3d6e23 100%);
+    background: linear-gradient(to bottom, #5f9e3a 0%, #3d6e23 100%);
+    border: 2px solid #8fd164;
+    border-bottom-color: #244713;
+    border-radius: 6px;
+    box-shadow: 0 2px 0 #182e0d;
+    cursor: pointer;
+    text-shadow: 1px 1px 0 #1d3610;
+  }
+  .menu-btn.secondary {
+    background: -webkit-linear-gradient(top, #4c5752 0%, #323b37 100%);
+    background: linear-gradient(to bottom, #4c5752 0%, #323b37 100%);
+    border-color: #7c8c85;
+    border-bottom-color: #1f2623;
+    box-shadow: 0 2px 0 #141917;
+  }
+  .menu-btn.water {
+    background: -webkit-linear-gradient(top, #3789c9 0%, #205c8c 100%);
+    background: linear-gradient(to bottom, #3789c9 0%, #205c8c 100%);
+    border-color: #7cc4fa;
+    border-bottom-color: #123a5c;
+  }
+  .menu-btn:focus, .menu-btn.focused {
+    outline: 2px solid #ffe066;
+    border-color: #ffe066;
+    box-shadow: 0 0 8px rgba(255, 224, 102, 0.75);
+  }
+  .menu-btn:active {
+    transform: translateY(1px);
+    -webkit-transform: translateY(1px);
+  }
+
+  .help-box {
+    text-align: left;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #dbe6d7;
+    background: rgba(12, 16, 12, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 6px;
+    padding: 8px;
+    margin: 6px 0;
+  }
+  .help-box h4 {
+    margin: 5px 0 2px 0;
+    color: #ffe066;
+    font-size: 11px;
+  }
+  .help-box h4:first-child {
+    margin-top: 0;
+  }
+  .key-cap {
+    display: inline-block;
+    padding: 0 4px;
+    background: #39443c;
+    border: 1px solid #728276;
+    border-radius: 3px;
+    font-size: 10px;
+    color: #fff;
+  }
+
+  /* Renderizado pixel art estricto sin suavizado (compatible con Gecko 48 / KaiOS 2.5) */
+  .pixel-art {
+    image-rendering: -moz-crisp-edges;
+    image-rendering: -webkit-crisp-edges;
+    image-rendering: -o-crisp-edges;
+    image-rendering: crisp-edges;
+    image-rendering: pixelated;
+    -ms-interpolation-mode: nearest-neighbor;
+  }
+
+  /* Panel del grafico de controles KaiOS T9 + leyenda por colores */
+  .phoney-panel {
+    display: -webkit-flex;
+    display: flex;
+    -webkit-align-items: center;
+    align-items: center;
+    background: rgba(12, 16, 12, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 6px;
+    padding: 6px;
+    margin: 4px 0 6px 0;
+    text-align: left;
+  }
+  .phoney-frame {
+    -webkit-flex: 0 0 auto;
+    flex: 0 0 auto;
+    margin-right: 8px;
+    line-height: 0;
+  }
+  #phoneyImg {
+    display: block;
+    width: 64px;
+    height: auto;
+  }
+  #phoneyCanvas {
+    display: block;
+    width: 64px;
+    height: 128px;
+  }
+  .phoney-legend {
+    -webkit-flex: 1 1 auto;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 10px;
+    line-height: 1.42;
+    color: #dbe6d7;
+  }
+  .lg-row {
+    margin: 1px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lg-row b {
+    color: #fff;
+  }
+  .lg-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 3px;
+    vertical-align: middle;
+    border: 1px solid rgba(0, 0, 0, 0.45);
+  }
+  .lg-red { background: #a3554d; }
+  .lg-green { background: #3f9a4b; }
+  .lg-blue { background: #4f73c2; }
+  .lg-chip {
+    display: inline-block;
+    min-width: 12px;
+    padding: 0 2px;
+    margin-right: 3px;
+    background: #6c7679;
+    border: 1px solid #96a0a3;
+    border-radius: 2px;
+    color: #f4f7f8;
+    font-size: 8px;
+    font-weight: bold;
+    line-height: 1.25;
+    text-align: center;
+    vertical-align: middle;
+  }
+  .lg-svg {
+    width: 9px;
+    height: 9px;
+    vertical-align: -1px;
+    margin-right: 3px;
+  }
+
+  /* Pantallas muy estrechas (KaiOS 240x320 vertical) */
+  @media (max-width: 300px) {
+    .hud-pill {
+      font-size: 10px;
+      padding: 1px 4px;
+    }
+    .slot {
+      width: 21px;
+      height: 21px;
+    }
+    #paperDollCanvas {
+      width: 36px;
+      height: 45px;
+    }
+    .game-title {
+      font-size: 22px;
+    }
+    .menu-btn {
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+    .phoney-panel {
+      padding: 4px;
+    }
+    .phoney-frame {
+      margin-right: 5px;
+    }
+    .phoney-legend {
+      font-size: 9px;
+      line-height: 1.38;
+    }
+  }
+
+  /* Pantallas anchas (escritorio / tablet) */
+  @media (min-width: 640px) {
+    .slot {
+      width: 30px;
+      height: 30px;
+      margin: 0 2px;
+    }
+    #paperDollCanvas {
+      width: 56px;
+      height: 70px;
+    }
+    #helpOverlay .overlay-inner {
+      max-width: 400px;
+    }
+    #phoneyImg {
+      width: 128px;
+      height: auto;
+    }
+    #phoneyCanvas {
+      width: 128px;
+      height: 256px;
+    }
+    .phoney-legend {
+      font-size: 11px;
+      line-height: 1.65;
+    }
+    .lg-swatch {
+      width: 10px;
+      height: 10px;
+    }
+  }
+
+  /* Pantallas horizontales compactas (ej. KaiOS QWERTY 320x240) */
+  @media (max-height: 300px) {
+    .overlay {
+      padding: 4px 6px;
+    }
+    .overlay-inner {
+      padding: 6px 8px;
+      margin-top: 0;
+    }
+    .game-title {
+      font-size: 17px;
+    }
+    .game-sub {
+      font-size: 9px;
+      margin: 1px 0 4px 0;
+    }
+    .badge-row {
+      margin-bottom: 4px;
+    }
+    .badge {
+      font-size: 8px;
+      padding: 1px 4px;
+      margin: 1px;
+    }
+    .menu-btn {
+      font-size: 11px;
+      padding: 4px 6px;
+      margin: 3px 0;
+    }
+    #paperDollCanvas {
+      width: 32px;
+      height: 40px;
+    }
+    .hud-pill {
+      font-size: 9px;
+      padding: 1px 3px;
+    }
+    .slot {
+      width: 20px;
+      height: 20px;
+      padding: 1px;
+    }
+    #selectedLabel {
+      font-size: 9px;
+      margin-bottom: 1px;
+    }
+    #softkeyBar {
+      height: 22px;
+    }
+    .soft-btn {
+      font-size: 10px;
+      padding: 2px 6px;
+    }
+    .help-box {
+      font-size: 10px;
+      line-height: 1.32;
+      padding: 5px 6px;
+    }
+    .phoney-panel {
+      padding: 4px;
+      margin: 2px 0 4px 0;
+    }
+    .phoney-legend {
+      font-size: 9px;
+      line-height: 1.35;
+    }
+  }
+  #btnAuto[hidden] { display:none; }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div id="waterOverlay"></div>
+<div id="damageFlash"></div>
+
+<div id="crosshair">
+  <div class="ch-h"></div>
+  <div class="ch-v"></div>
+</div>
+
+<!-- HUD superior -->
+<div id="topHud">
+  <div class="hud-top-flex">
+    <div id="paperDollWrap">
+      <canvas id="paperDollCanvas" class="pixel-art" width="48" height="60"></canvas>
+    </div>
+    <div class="hud-stats">
+      <div class="hud-row">
+        <div>
+          <span class="hud-pill" id="hudFps">-- FPS</span>
+          <span class="hud-pill" id="hudPos">X:0 Y:0 Z:0</span>
+        </div>
+        <div>
+          <span class="hud-pill" id="hudRender">GL R1</span>
+          <span class="hud-pill" id="hudMem">-- MiB</span>
+        </div>
+      </div>
+      <div class="hud-row">
+        <span class="hud-pill crouch-pill" id="hudCrouch">AGACHADO</span>
+      </div>
+    </div>
+  </div>
+  <div id="oxygenBarWrap">
+    <div id="oxygenBar"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- Controles tactiles (auto en pantallas tactiles o activables desde Menu) -->
+<div id="touchControls">
+  <div class="touch-cluster-left">
+    <div class="dpad-row">
+      <div class="t-btn" data-hold="forward">&#9650;</div>
+    </div>
+    <div class="dpad-row">
+      <div class="t-btn" data-hold="left">&#9664;</div>
+      <div class="t-btn" data-hold="backward">&#9660;</div>
+      <div class="t-btn" data-hold="right">&#9654;</div>
+    </div>
+  </div>
+  <div class="touch-cluster-right">
+    <div class="dpad-row">
+      <div class="t-btn wide accent-crouch" id="btnTouchCrouch" data-toggle="crouch">AGACH</div>
+    </div>
+    <div class="dpad-row">
+      <div class="t-btn wide accent-break" id="btnTouchBreak" data-action="break">ROMP</div>
+      <div class="t-btn wide accent-place" id="btnTouchPlace" data-action="place">PONER</div>
+    </div>
+    <div class="dpad-row">
+      <div class="t-btn wide accent-swim" id="btnTouchDown" data-hold="down">BAJAR</div>
+      <div class="t-btn wide accent-swim" id="btnTouchJump" data-hold="jump">SALTO</div>
+    </div>
+  </div>
+</div>
+
+<!-- Barra inferior: hotbar + softkeys estilo KaiOS -->
+<div id="bottomHud">
+  <div id="selectedLabel">Pasto</div>
+  <div id="hotbarWrap">
+    <div id="hotbar"></div>
+  </div>
+  <div id="softkeyBar">
+    <button type="button" class="soft-btn" id="btnSoftLeft">Men&uacute;</button>
+    <button type="button" class="soft-btn center-btn" id="btnSoftCenter">Romper</button>
+    <button type="button" class="soft-btn" id="btnSoftRight">Poner</button>
+  </div>
+</div>
+
+<!-- Pantalla de inicio -->
+<div id="titleOverlay" class="overlay" style="display:block;">
+  <div class="overlay-inner">
+    <h1 class="game-title">KAICRAFT 2.5</h1>
+    <p class="game-sub" id="titleSub">Edici&oacute;n ligera para KaiOS &amp; WebGL 1.0</p>
+    <div class="badge-row">
+      <span class="badge">128&times;128 Perlin</span>
+      <span class="badge" id="badgeBlocks">11 Bloques</span>
+      <span class="badge" id="badgeTex">Texturas 8&times;8 px</span>
+      <span class="badge">T9 &bull; QWERTY</span>
+      <span class="badge" id="badgeWorld">0.5 MB Mundo</span>
+    </div>
+    <button type="button" class="menu-btn" id="btnPlay">JUGAR</button>
+    <button type="button" class="menu-btn water" id="btnLoadStart">Cargar Guardado</button>
+    <button type="button" class="menu-btn water" id="btnAuto" hidden></button>
+    <button type="button" class="menu-btn secondary" id="btnHelpStart">Controles</button>
+    <button type="button" class="menu-btn secondary" id="btnNewSeedStart">Generar Nuevo Mundo</button>
+    <button type="button" class="menu-btn secondary" id="btnLangStart">Idioma: Espa&ntilde;ol</button>
+    <p class="game-sub" style="margin-top:8px;margin-bottom:0;" id="seedLabel">Semilla: --</p>
+  </div>
+</div>
+
+<!-- Menu de pausa y ajustes -->
+<div id="menuOverlay" class="overlay">
+  <div class="overlay-inner">
+    <h2 class="game-title" id="menuTitle" style="font-size:20px;margin-bottom:6px;">MEN&Uacute;</h2>
+    <button type="button" class="menu-btn" id="btnResume">Reanudar Juego</button>
+    <button type="button" class="menu-btn secondary" id="btnLangMenu">Idioma: Espa&ntilde;ol</button>
+    <button type="button" class="menu-btn secondary" id="btnRenderDist">Renderizado: Medio (2)</button>
+    <button type="button" class="menu-btn secondary" id="btnDayNight">Luz: D&iacute;a</button>
+    <button type="button" class="menu-btn secondary" id="btnKbMode">Teclado: Auto</button>
+    <button type="button" class="menu-btn secondary" id="btnSensitivity">Sensibilidad: Media</button>
+    <button type="button" class="menu-btn secondary" id="btnTouchMode">T&aacute;ctil: Auto</button>
+    <button type="button" class="menu-btn secondary" id="btnDoll">Mu&ntilde;eco: S&iacute;</button>
+    <button type="button" class="menu-btn secondary" id="btnSound">Sonido 8-bit: S&iacute;</button>
+    <button type="button" class="menu-btn water" id="btnSave">Guardar Mundo</button>
+    <button type="button" class="menu-btn water" id="btnLoad">Cargar Mundo</button>
+    <button type="button" class="menu-btn secondary" id="btnHelpMenu">Ver Controles</button>
+    <button type="button" class="menu-btn secondary" id="btnRespawn">Volver al Inicio</button>
+    <button type="button" class="menu-btn secondary" id="btnNewWorld">Nuevo Mundo (Perlin)</button>
+  </div>
+</div>
+
+<!-- Ayuda de controles -->
+<div id="helpOverlay" class="overlay">
+  <div class="overlay-inner">
+    <h2 class="game-title" id="helpTitle" style="font-size:19px;margin-bottom:4px;">CONTROLES</h2>
+    <div class="phoney-panel">
+      <div class="phoney-frame">
+        <canvas id="phoneyCanvas" class="pixel-art" width="64" height="128"></canvas>
+      </div>
+      <div class="phoney-legend" id="phoneyLegend">
+        <div class="lg-row"><span class="lg-swatch lg-red"></span><b>&uarr;/&darr;</b> Caminar</div>
+        <div class="lg-row"><span class="lg-swatch lg-green"></span><b>&larr;/&rarr;</b> Girar c&aacute;mara</div>
+        <div class="lg-row"><span class="lg-swatch lg-blue"></span><b>OK</b> Romper bloque</div>
+        <div class="lg-row"><svg class="lg-svg pixel-art" viewBox="0 0 7 7" shape-rendering="crispEdges"><path d="M3 1h1v1h1v1h1v3H4V4H3v2H1V3h1V2h1z" fill="#c2ccce"/></svg><b>SoftIzq</b> Men&uacute;</div>
+        <div class="lg-row"><svg class="lg-svg pixel-art" viewBox="0 0 7 7" shape-rendering="crispEdges"><path d="M4 0h1v1H4zm2 1h1v1H6zM1 2h2v2h2v2H4v1H2V6H1z" fill="#c2ccce"/></svg><b>SoftDer</b> Poner bloque</div>
+        <div class="lg-row"><span class="lg-chip">2/8</span>Mirar arriba / abajo</div>
+        <div class="lg-row"><span class="lg-chip">4/6</span>Paso lateral</div>
+        <div class="lg-row"><span class="lg-chip">5</span>Saltar / Nadar arriba</div>
+        <div class="lg-row"><span class="lg-chip">0</span>Agachar / Bucear</div>
+      </div>
+    </div>
+    <div class="help-box" id="helpBox">
+      <h4>Teclado KaiOS 2.5 (T9)</h4>
+      <div><span class="key-cap">&uarr;</span> <span class="key-cap">&darr;</span> Caminar &bull; <span class="key-cap">&larr;</span> <span class="key-cap">&rarr;</span> Girar c&aacute;mara</div>
+      <div><span class="key-cap">2</span> / <span class="key-cap">8</span> Mirar arriba / abajo</div>
+      <div><span class="key-cap">4</span> / <span class="key-cap">6</span> Paso lateral (strafe)</div>
+      <div><span class="key-cap">5</span> Saltar / Nadar arriba &bull; <span class="key-cap">0</span> Agacharse / Bucear</div>
+      <div><span class="key-cap">1</span> o <span class="key-cap">OK</span> Romper &bull; <span class="key-cap">3</span> Colocar bloque</div>
+      <div><span class="key-cap">7</span> / <span class="key-cap">9</span> o <span class="key-cap">*</span> / <span class="key-cap">#</span> Cambiar bloque</div>
+      <div><span class="key-cap">SoftIzq</span> Men&uacute; &bull; <span class="key-cap">SoftDer</span> Colocar</div>
+      <h4>Teclado KaiOS QWERTY</h4>
+      <div><span class="key-cap">W</span><span class="key-cap">A</span><span class="key-cap">S</span><span class="key-cap">D</span> Moverse &bull; <span class="key-cap">I</span><span class="key-cap">J</span><span class="key-cap">K</span><span class="key-cap">L</span> Mirar c&aacute;mara</div>
+      <div><span class="key-cap">U</span> o <span class="key-cap">OK</span> Romper &bull; <span class="key-cap">O</span> o <span class="key-cap">SoftDer</span> Colocar</div>
+      <div><span class="key-cap">Q</span> / <span class="key-cap">E</span> o <span class="key-cap">1-0</span> Cambiar bloque &bull; <span class="key-cap">N</span> Luz</div>
+      <div><span class="key-cap">Espacio</span> Saltar/Nadar &bull; <span class="key-cap">Z</span>/<span class="key-cap">C</span> Agacharse &bull; <span class="key-cap">X</span>/Shift Bucear</div>
+      <div><span class="key-cap">M</span> / <span class="key-cap">SoftIzq</span> / <span class="key-cap">Atr&aacute;s</span> Men&uacute;</div>
+      <h4>PC / Escritorio</h4>
+      <div><span class="key-cap">W</span><span class="key-cap">A</span><span class="key-cap">S</span><span class="key-cap">D</span> Moverse &bull; Arrastrar rat&oacute;n: mirar</div>
+      <div><span class="key-cap">Espacio</span> Saltar/Nadar &bull; <span class="key-cap">Shift / C</span> Agacharse / Bajar</div>
+      <div><span class="key-cap">Click Izq / J</span> Romper &bull; <span class="key-cap">Click Der / K</span> Colocar</div>
+      <div><span class="key-cap">Q</span>/<span class="key-cap">E</span>, <span class="key-cap">1-9</span> o Rueda: bloque &bull; <span class="key-cap">L</span>/<span class="key-cap">N</span> Luz &bull; <span class="key-cap">M / Esc</span> Men&uacute;</div>
+      <h4>Agua nadable</h4>
+      <div>Al entrar al agua flotas suavemente. Mant&eacute;n <span class="key-cap">5</span> o <span class="key-cap">Espacio</span> para subir y <span class="key-cap">0</span> / <span class="key-cap">X</span> / <span class="key-cap">Shift</span> para bucear.</div>
+    </div>
+    <button type="button" class="menu-btn" id="btnCloseHelp">Entendido</button>
+  </div>
+</div>
+
+<!-- Aviso si no hay WebGL -->
+<div id="errorOverlay" class="overlay">
+  <div class="overlay-inner">
+    <h2 class="game-title" id="errorTitle" style="font-size:18px;color:#ff8080;">Error de inicio</h2>
+    <p class="game-sub" id="errorText" style="color:#f0f0f0;margin-top:8px;">
+      Este navegador o emulador no pudo inicializar WebGL 1.0 necesario para renderizar el mundo 3D.
+    </p>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>
