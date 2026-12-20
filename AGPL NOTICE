@@ -1,0 +1,33 @@
+KaiCraft - NOTICE
+
+
+Original Project:
+https://github.com/Chococapy/KaiCraft
+
+KaiCraft is a Minecraft clone in HTML designed to run on KaiOS 2.5.
+It was created and curated by Chococapy with the assistance of
+Google Gemini and OpenAI GPT-6.3 Astra.
+
+License:
+This project is licensed under the GNU Affero General Public License v3.0 (AGPLv3).
+You can find a copy in the LICENSE file.
+
+What this means:
+1. You are free to use, study, modify and share this project.
+2. If you redistribute this project, or a modified version of it,
+   you MUST keep it open source under the same AGPLv3 license.
+   You MUST share your source code.
+3. You MUST keep this NOTICE file and the credit to the original
+   repository: https://github.com/Chococapy/KaiCraft
+   Do not remove it. Do not claim this project as your own.
+4. This project is intended to remain free. If you redistribute it,
+   do it for free and with credit to the original repo.
+
+Attribution:
+If you use KaiCraft, or code from KaiCraft, in your own project,
+please credit it like this:
+
+"Based on KaiCraft by Chococapy - https://github.com/Chococapy/KaiCraft
+Created with assistance from Google Gemini Helium, Anthropic Claude Sonnet and OpenAI GPT-6.3 Astra."
+
+Thank you for keeping KaiCraft open and free.
